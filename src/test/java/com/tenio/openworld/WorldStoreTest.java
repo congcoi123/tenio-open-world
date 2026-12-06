@@ -250,13 +250,24 @@ class WorldStoreTest {
   }
 
   @Test
-  void usesDatabaseTimeWhenNoClockIsInjected() throws Exception {
-    var store = new WorldStore(dataSource(memoryUrl()), "world", 64);
-    store.initialize();
-    long deadline = store.heartbeat("worker", 1, LEASE);
+  void runsEmbeddedWorldWithDatabaseClock() throws Exception {
+    String url = memoryUrl();
+    final var sourceStore = new WorldStore(dataSource(url), "world", 64);
+    sourceStore.initialize();
+    long deadline = sourceStore.heartbeat("town-worker", 1, LEASE);
     assertTrue(deadline > Duration.ofDays(1).toMillis());
-    var assigned = store.allocate("town", LEASE).orElseThrow();
-    assertTrue(assigned.expiresAtMillis() <= deadline);
+    var source = sourceStore.allocate("town", LEASE).orElseThrow();
+    assertTrue(source.expiresAtMillis() <= deadline);
+    var destinationStore = new WorldStore(dataSource(url), "world", 64);
+    var destination = workerAndZone(destinationStore, "forest-worker", "forest", 1);
+    long revision = sourceStore.checkpoint(source, 42, 0, FIRST);
+    var request = new TransferRequest(UUID.randomUUID(), source, "forest", 42, revision, ARRIVAL);
+    var receipt = sourceStore.transfer(request);
+    var arrival = destinationStore.arrivals(destination, 0, 1).getFirst();
+    assertEquals(receipt.requestId(), arrival.requestId());
+    assertTrue(destinationStore.acknowledgeArrival(destination, arrival));
+    assertArrayEquals(ARRIVAL, destinationStore.restore(destination, 0, 1).getFirst().payload());
+    assertTrue(sourceStore.restore(source, 0, 1).isEmpty());
   }
 
   @Test

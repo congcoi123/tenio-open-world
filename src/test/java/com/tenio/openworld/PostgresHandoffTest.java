@@ -36,12 +36,14 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Exercises destination import in another JVM using a shared PostgreSQL database. */
+@Tag("postgresql")
 @EnabledIfEnvironmentVariable(named = "TENIO_TEST_POSTGRES_URL", matches = "jdbc:postgresql:.*")
 class PostgresHandoffTest {
 

@@ -10,6 +10,7 @@
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>21</maven.compiler.release>
+    <tenio.test.excludedGroups>postgresql</tenio.test.excludedGroups>
   </properties>
   <dependencies>
     <dependency>
@@ -34,6 +35,9 @@
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.5.4</version>
+        <configuration>
+          <excludedGroups>${tenio.test.excludedGroups}</excludedGroups>
+        </configuration>
       </plugin>
       <plugin>
         <artifactId>maven-jar-plugin</artifactId>
@@ -61,6 +65,9 @@
   <profiles>
     <profile>
       <id>postgresql-integration</id>
+      <properties>
+        <tenio.test.excludedGroups></tenio.test.excludedGroups>
+      </properties>
       <dependencies>
         <dependency>
           <groupId>org.postgresql</groupId>

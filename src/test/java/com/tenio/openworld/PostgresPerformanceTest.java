@@ -35,11 +35,13 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /** Measures checkpoint and durable handoff costs with concurrent PostgreSQL clients. */
+@Tag("postgresql")
 @EnabledIfEnvironmentVariable(named = "TENIO_TEST_POSTGRES_URL", matches = "jdbc:postgresql:.*")
 @EnabledIfEnvironmentVariable(named = "TENIO_TEST_POSTGRES_BENCHMARK", matches = "true")
 class PostgresPerformanceTest {

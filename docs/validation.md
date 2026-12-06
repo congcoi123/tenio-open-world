@@ -1,10 +1,11 @@
 # Validation and operating limits
 
-The default suite checks file-backed persistence across database shutdown, optimistic
-revisions, restore paging, tombstones, lease expiry and renewal, capacity enforcement under
-concurrent allocation, competing transfers, and rollback when receipt insertion fails.
-It also verifies arrival retries, acknowledged imports, cross-world fencing, and the database
-clock. An opt-in PostgreSQL test verifies the shared store across two JVMs.
+The default Maven suite runs nine tests against embedded H2 in PostgreSQL compatibility mode.
+It checks file-backed persistence across database shutdown, optimistic revisions, restore paging,
+tombstones, lease expiry and renewal, capacity enforcement under concurrent allocation, competing
+transfers, and rollback when receipt insertion fails. It also exercises the full handoff using two
+store instances and the database clock. The opt-in PostgreSQL profile verifies the shared store
+across two JVMs and supports the benchmark below.
 
 The module copies the Checkstyle rules from TenIO Core. Maven treats those warnings as violations
 for both main and test code. The module builds against Java 21.
@@ -26,7 +27,7 @@ destination poll, and acknowledgment. It excludes Engine import and client sessi
 
 The benchmark checks the revision and arrival receipt on every handoff. Timing has no CI pass
 threshold. These measurements include connection setup and contention on the world lock.
-Use the [README instructions](../README.md#build-and-verification) with a disposable database
+Use the [README instructions](../README.md#postgresql-verification) with a disposable database
 to reproduce the run.
 
 ## Boundaries for production

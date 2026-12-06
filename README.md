@@ -16,6 +16,19 @@ application-supplied JDBC `DataSource`.
 | Cross-zone player transfer | Atomic durable owner change, idempotent receipts, and a recoverable destination arrival queue | Freeze source input, admit the arrival, and switch the player session |
 | Dynamic zone allocation | Worker heartbeats, capacity-based placement, readiness, lease renewal, and reassignment with fencing epochs | Start workers and request placement for zones when needed |
 
+## Test locally with H2
+
+From the module root, run the default suite with a Java 21 JDK and Maven.
+
+```sh
+mvn clean test checkstyle:check
+```
+
+Maven supplies H2 as a test dependency. The tests use embedded in-memory and file-backed
+databases in PostgreSQL compatibility mode. They require no database server, credentials,
+or environment variables. They cover checkpoint recovery, zone allocation, and transfer between
+two store instances. Start here before running the [PostgreSQL checks](#postgresql-verification).
+
 ## Installation
 
 Build and install the source with a Java 21 JDK and Maven.
@@ -35,7 +48,7 @@ mvn clean install
 For multiple game processes, point each process at the same PostgreSQL database using your
 application's JDBC driver and connection pool. Set connection, statement, and lock timeouts
 appropriate to your lease intervals. The [schema](./src/main/resources/open-world-schema.sql)
-uses PostgreSQL SQL. The default tests also run it against H2 in PostgreSQL mode.
+is shared by the H2 tests and PostgreSQL deployments.
 
 ## Quick start
 
@@ -76,6 +89,8 @@ lifetime. Allocation is idempotent while a zone retains a live assignment. A wor
 
 - [Core and Engine integration](./docs/integration.md) covers the worker lifecycle, checkpoint
   sequencing, and cross-zone handoff, including recovery after a lost response.
+- [Embedded H2 tests](./src/test/java/com/tenio/openworld/WorldStoreTest.java) show how to open a
+  local H2 data source and exercise the full checkpoint and handoff flow.
 - [PostgreSQL handoff test](./src/test/java/com/tenio/openworld/PostgresHandoffTest.java)
   runs destination import in a separate JVM.
 - [PostgreSQL benchmark](./src/test/java/com/tenio/openworld/PostgresPerformanceTest.java)
@@ -83,12 +98,12 @@ lifetime. Allocation is idempotent while a zone retains a live assignment. A wor
 - [Validation and operating limits](./docs/validation.md) lists the covered cases and the remaining
   deployment work, including [measured latencies](./docs/validation.md#benchmark-results).
 
-## Build and verification
+## PostgreSQL verification
+
+Enable the `postgresql-integration` profile to add the PostgreSQL driver and include the
+cross-JVM test alongside the H2 suite. Use a disposable PostgreSQL database.
 
 ```sh
-mvn clean test checkstyle:check
-
-# Point this run at a disposable PostgreSQL database.
 TENIO_TEST_POSTGRES_URL=jdbc:postgresql://localhost:5432/tenio_test \
 TENIO_TEST_POSTGRES_USER=tenio_test \
 TENIO_TEST_POSTGRES_PASSWORD=your_test_password \
