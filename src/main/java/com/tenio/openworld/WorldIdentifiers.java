@@ -24,16 +24,18 @@ THE SOFTWARE.
 
 package com.tenio.openworld;
 
-/** Storage limits shared by the persistence and coordination APIs. */
+/**
+ * Storage limits shared by the persistence and coordination APIs.
+ */
 final class WorldIdentifiers {
 
-  private WorldIdentifiers() {
-  }
-
-  static String requireId(String id) {
-    if (id == null || !id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) {
-      throw new IllegalArgumentException("Invalid world, zone or worker ID");
+    private WorldIdentifiers() {
     }
-    return id;
-  }
+
+    static String requireId(String id) {
+        if (id == null || !id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) {
+            throw new IllegalArgumentException("Invalid world, zone or worker ID");
+        }
+        return id;
+    }
 }

@@ -30,32 +30,32 @@ import java.util.Objects;
  * Durable game entity snapshot. The application defines the payload format and schema version.
  *
  * @param entityId globally unique positive entity identifier within the world
- * @param zoneId current durable owner zone
+ * @param zoneId   current durable owner zone
  * @param revision positive optimistic version
- * @param payload state bytes, defensively copied
+ * @param payload  state bytes, defensively copied
  */
 public record StoredEntity(long entityId, String zoneId, long revision, byte[] payload) {
 
-  /**
-   * Creates a snapshot and takes a defensive copy of its payload.
-   *
-   * @throws IllegalArgumentException if the entity identity or version is invalid
-   */
-  public StoredEntity {
-    WorldIdentifiers.requireId(zoneId);
-    if (entityId <= 0 || revision <= 0) {
-      throw new IllegalArgumentException("Expected a positive entity ID and revision");
+    /**
+     * Creates a snapshot and takes a defensive copy of its payload.
+     *
+     * @throws IllegalArgumentException if the entity identity or version is invalid
+     */
+    public StoredEntity {
+        WorldIdentifiers.requireId(zoneId);
+        if (entityId <= 0 || revision <= 0) {
+            throw new IllegalArgumentException("Expected a positive entity ID and revision");
+        }
+        payload = Objects.requireNonNull(payload, "payload").clone();
     }
-    payload = Objects.requireNonNull(payload, "payload").clone();
-  }
 
-  /**
-   * Copies the stored snapshot bytes.
-   *
-   * @return defensive copy
-   */
-  @Override
-  public byte[] payload() {
-    return payload.clone();
-  }
+    /**
+     * Copies the stored snapshot bytes.
+     *
+     * @return defensive copy
+     */
+    @Override
+    public byte[] payload() {
+        return payload.clone();
+    }
 }

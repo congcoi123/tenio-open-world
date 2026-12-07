@@ -27,26 +27,26 @@ package com.tenio.openworld;
 /**
  * Fencing token for an assigned zone. A new assignment always has a higher epoch.
  *
- * @param worldId world namespace owning this assignment
- * @param zoneId stable zone identifier
- * @param workerId unique worker process identifier
- * @param epoch positive assignment generation
+ * @param worldId         world namespace owning this assignment
+ * @param zoneId          stable zone identifier
+ * @param workerId        unique worker process identifier
+ * @param epoch           positive assignment generation
  * @param expiresAtMillis database-clock lease deadline
  */
 public record ZoneLease(String worldId, String zoneId, String workerId, long epoch,
                         long expiresAtMillis) {
 
-  /**
-   * Validates assignment identity.
-   *
-   * @throws IllegalArgumentException if the identifiers or epoch are invalid
-   */
-  public ZoneLease {
-    WorldIdentifiers.requireId(worldId);
-    WorldIdentifiers.requireId(zoneId);
-    WorldIdentifiers.requireId(workerId);
-    if (epoch <= 0) {
-      throw new IllegalArgumentException("Expected a positive lease epoch");
+    /**
+     * Validates assignment identity.
+     *
+     * @throws IllegalArgumentException if the identifiers or epoch are invalid
+     */
+    public ZoneLease {
+        WorldIdentifiers.requireId(worldId);
+        WorldIdentifiers.requireId(zoneId);
+        WorldIdentifiers.requireId(workerId);
+        if (epoch <= 0) {
+            throw new IllegalArgumentException("Expected a positive lease epoch");
+        }
     }
-  }
 }

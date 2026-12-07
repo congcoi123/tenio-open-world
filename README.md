@@ -29,62 +29,6 @@ databases in PostgreSQL compatibility mode. They require no database server, cre
 or environment variables. They cover checkpoint recovery, zone allocation, and transfer between
 two store instances. Start here before running the [PostgreSQL checks](#postgresql-verification).
 
-## Installation
-
-Build and install the source with a Java 21 JDK and Maven.
-
-```sh
-mvn clean install
-```
-
-```xml
-<dependency>
-    <groupId>io.github.congcoi123</groupId>
-    <artifactId>tenio-open-world</artifactId>
-    <version>0.1.0</version>
-</dependency>
-```
-
-For multiple game processes, point each process at the same PostgreSQL database using your
-application's JDBC driver and connection pool. Set connection, statement, and lock timeouts
-appropriate to your lease intervals. The [schema](./src/main/resources/open-world-schema.sql)
-is shared by the H2 tests and PostgreSQL deployments.
-
-## Quick start
-
-Pass the same world ID and payload limit to each process. Run schema initialization from a single
-deployment process, or apply the SQL and call `initializeWorld` with an account that can seed
-the world row.
-
-```java
-var world = new WorldStore(dataSource, "my-world", 64 * 1024);
-world.initialize();
-
-var leaseDuration = Duration.ofSeconds(30);
-world.heartbeat("worker-a", 4, leaseDuration);
-var assignment = world.allocate("town", leaseDuration).orElseThrow();
-long cursor = 0;
-while (true) {
-    var checkpoints = world.restore(assignment, cursor, 100);
-    if (checkpoints.isEmpty()) {
-        break;
-    }
-    for (var checkpoint : checkpoints) {
-        restoreInGame(checkpoint);
-    }
-    cursor = checkpoints.getLast().entityId();
-}
-// Reconcile pending arrivals before publishing the route.
-world.setReady(assignment, true);
-
-// Revision zero creates a new entity with an unused ID.
-long revision = world.checkpoint(assignment, 42, 0, encodedCharacter);
-```
-
-`worker-a` is suitable for a local example. Give each deployed process a unique ID for its
-lifetime. Allocation is idempotent while a zone retains a live assignment. A worker polls
-`assignments`, restores pages, and calls `setReady` before Core routes sessions there.
-
 ## Guides and examples
 
 - [Core and Engine integration](./docs/integration.md) covers the worker lifecycle, checkpoint
@@ -121,7 +65,88 @@ on Windows. Run the entire suite as above or run the benchmark on its own.
 mvn -Ppostgresql-integration -Dtest=PostgresPerformanceTest test
 ```
 
-## Project resources
+## Quick start
 
-- [Changelog](./CHANGELOG.md)
-- [MIT license](./LICENSE)
+Pass the same world ID and payload limit to each process. Run schema initialization from a single
+deployment process, or apply the SQL and call `initializeWorld` with an account that can seed
+the world row.
+
+```java
+var world = new WorldStore(dataSource, "my-world", 64 * 1024);
+world.initialize();
+
+var leaseDuration = Duration.ofSeconds(30);
+world.heartbeat("worker-a", 4, leaseDuration);
+var assignment = world.allocate("town", leaseDuration).orElseThrow();
+long cursor = 0;
+while (true) {
+    var checkpoints = world.restore(assignment, cursor, 100);
+    if (checkpoints.isEmpty()) {
+        break;
+    }
+    for (var checkpoint : checkpoints) {
+        restoreInGame(checkpoint);
+    }
+    cursor = checkpoints.getLast().entityId();
+}
+// Reconcile pending arrivals before publishing the route.
+world.setReady(assignment, true);
+
+// Revision zero creates a new entity with an unused ID.
+long revision = world.checkpoint(assignment, 42, 0, encodedCharacter);
+```
+
+`worker-a` is suitable for a local example. Give each deployed process a unique ID for its
+lifetime. Allocation is idempotent while a zone retains a live assignment. A worker polls
+`assignments`, restores pages, and calls `setReady` before Core routes sessions there.
+
+## Requirements
+
+Java 21 or newer. Use Maven to build from source. The application supplies a JDBC `DataSource`
+and a driver for its database. The library uses JDBC from the JDK.
+
+| Dependency | Used for |
+| --- | --- |
+| H2 | Default embedded tests |
+| JUnit Jupiter | Test suite |
+| PostgreSQL JDBC driver | Opt-in integration tests and benchmarks |
+
+## License
+
+TenIO Open World is available under the [MIT License](./LICENSE).
+
+## Changelog
+
+See the [changelog](./CHANGELOG.md) for the full release history.
+
+## Contributing
+
+Run the [default H2 tests and Checkstyle](#test-locally-with-h2) before submitting a change.
+Enable [PostgreSQL verification](#postgresql-verification) for changes to cross-process
+handoff or shared database behavior.
+
+## Installation
+
+Add the dependency to your Maven project.
+
+```xml
+<dependency>
+    <groupId>io.github.congcoi123</groupId>
+    <artifactId>tenio-open-world</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+To build from source and install the artifact into your local Maven repository, run this command
+from the module root.
+
+```sh
+mvn clean install
+```
+
+For multiple game processes, point each process at the same PostgreSQL database using your
+application's JDBC driver and connection pool. Set connection, statement, and lock timeouts
+appropriate to your lease intervals. The [schema](./src/main/resources/open-world-schema.sql)
+is shared by the H2 tests and PostgreSQL deployments.
+
+> Happy Coding

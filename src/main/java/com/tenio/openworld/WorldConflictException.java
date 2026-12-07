@@ -29,12 +29,12 @@ package com.tenio.openworld;
  */
 public final class WorldConflictException extends IllegalStateException {
 
-  /**
-   * Creates an application-visible conflict.
-   *
-   * @param message reason for the conflict
-   */
-  public WorldConflictException(String message) {
-    super(message);
-  }
+    /**
+     * Creates an application-visible conflict.
+     *
+     * @param message reason for the conflict
+     */
+    public WorldConflictException(String message) {
+        super(message);
+    }
 }

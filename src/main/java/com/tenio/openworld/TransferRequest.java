@@ -30,38 +30,38 @@ import java.util.UUID;
 /**
  * An application-authorized handoff of a quiesced entity. Retain the same request for retries.
  *
- * @param requestId idempotency key
- * @param source source zone lease
- * @param targetZone server-selected destination zone
- * @param entityId durable entity identifier
+ * @param requestId        idempotency key
+ * @param source           source zone lease
+ * @param targetZone       server-selected destination zone
+ * @param entityId         durable entity identifier
  * @param expectedRevision last known persisted entity version
- * @param payload complete destination snapshot captured after source input has stopped
+ * @param payload          complete destination snapshot captured after source input has stopped
  */
 public record TransferRequest(UUID requestId, ZoneLease source, String targetZone, long entityId,
                               long expectedRevision, byte[] payload) {
 
-  /**
-   * Creates a request and copies its payload.
-   *
-   * @throws IllegalArgumentException if the ownership or version is invalid
-   */
-  public TransferRequest {
-    Objects.requireNonNull(requestId, "requestId");
-    Objects.requireNonNull(source, "source");
-    WorldIdentifiers.requireId(targetZone);
-    if (source.zoneId().equals(targetZone) || entityId <= 0 || expectedRevision <= 0) {
-      throw new IllegalArgumentException("Invalid transfer identity");
+    /**
+     * Creates a request and copies its payload.
+     *
+     * @throws IllegalArgumentException if the ownership or version is invalid
+     */
+    public TransferRequest {
+        Objects.requireNonNull(requestId, "requestId");
+        Objects.requireNonNull(source, "source");
+        WorldIdentifiers.requireId(targetZone);
+        if (source.zoneId().equals(targetZone) || entityId <= 0 || expectedRevision <= 0) {
+            throw new IllegalArgumentException("Invalid transfer identity");
+        }
+        payload = Objects.requireNonNull(payload, "payload").clone();
     }
-    payload = Objects.requireNonNull(payload, "payload").clone();
-  }
 
-  /**
-   * Copies the handoff snapshot.
-   *
-   * @return defensive copy
-   */
-  @Override
-  public byte[] payload() {
-    return payload.clone();
-  }
+    /**
+     * Copies the handoff snapshot.
+     *
+     * @return defensive copy
+     */
+    @Override
+    public byte[] payload() {
+        return payload.clone();
+    }
 }

@@ -29,11 +29,11 @@ import java.util.UUID;
 /**
  * Durable result of the atomic ownership change. Resolve the current route before delivery.
  *
- * @param requestId transfer idempotency key
- * @param entityId moved entity
+ * @param requestId  transfer idempotency key
+ * @param entityId   moved entity
  * @param sourceZone original owner
  * @param targetZone destination owner at commit
- * @param revision committed destination revision
+ * @param revision   committed destination revision
  */
 public record TransferReceipt(UUID requestId, long entityId, String sourceZone, String targetZone,
                               long revision) {

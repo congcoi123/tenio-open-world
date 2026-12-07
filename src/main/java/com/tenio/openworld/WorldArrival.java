@@ -31,15 +31,15 @@ import java.util.UUID;
  * An imported transfer awaiting acknowledgment from the destination zone writer.
  *
  * @param requestId original transfer ID
- * @param entity durable arrival snapshot
+ * @param entity    durable arrival snapshot
  */
 public record WorldArrival(UUID requestId, StoredEntity entity) {
 
-  /**
-   * Checks that an arrival identifies both the request and its snapshot.
-   */
-  public WorldArrival {
-    Objects.requireNonNull(requestId, "requestId");
-    Objects.requireNonNull(entity, "entity");
-  }
+    /**
+     * Checks that an arrival identifies both the request and its snapshot.
+     */
+    public WorldArrival {
+        Objects.requireNonNull(requestId, "requestId");
+        Objects.requireNonNull(entity, "entity");
+    }
 }
