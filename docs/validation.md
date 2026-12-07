@@ -7,8 +7,10 @@ transfers, and rollback when receipt insertion fails. It also exercises the full
 store instances and the database clock. The opt-in PostgreSQL profile verifies the shared store
 across two JVMs and supports the benchmark below.
 
-The module copies the Checkstyle rules from TenIO Core. Maven treats those warnings as violations
-for both main and test code. The module builds against Java 21.
+The module uses the TenIO Core Checkstyle rules with indentation and import groups adapted to
+the four-space source formatting. The 100-character line limit and the remaining checks are
+enforced for both main and test code. Maven treats warnings as violations. The module builds
+against Java 21.
 
 ## Benchmark results
 

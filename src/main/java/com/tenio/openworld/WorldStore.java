@@ -25,6 +25,7 @@ THE SOFTWARE.
 package com.tenio.openworld;
 
 import javax.sql.DataSource;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -42,8 +43,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Transactional, JDBC-backed storage for one world. All mutations and fenced reads take the
- * world row lock. Calls are synchronous and belong on application-owned I/O threads.
+ * Transactional, JDBC-backed storage for one world. All mutations and fenced reads take the world
+ * row lock. Calls are synchronous and belong on application-owned I/O threads.
  */
 public final class WorldStore {
 
@@ -77,15 +78,22 @@ public final class WorldStore {
 
     private static TransferReceipt readReceipt(ResultSet row, TransferRequest request, String hash)
             throws SQLException {
-        if (row.getLong(1) != request.entityId() || !row.getString(2).equals(request.source().zoneId())
+        if (row.getLong(1) != request.entityId()
+                || !row.getString(2).equals(request.source().zoneId())
                 || !row.getString(3).equals(request.source().workerId())
                 || row.getLong(4) != request.source().epoch()
                 || !row.getString(5).equals(request.targetZone())
-                || row.getLong(6) != request.expectedRevision() || !row.getString(8).equals(hash)) {
-            throw new WorldConflictException("Transfer request ID was already used for different data");
+                || row.getLong(6) != request.expectedRevision()
+                || !row.getString(8).equals(hash)) {
+            throw new WorldConflictException(
+                    "Transfer request ID was already used for different data");
         }
-        return new TransferReceipt(request.requestId(), request.entityId(), request.source().zoneId(),
-                request.targetZone(), row.getLong(7));
+        return new TransferReceipt(
+                request.requestId(),
+                request.entityId(),
+                request.source().zoneId(),
+                request.targetZone(),
+                row.getLong(7));
     }
 
     private static int execute(Connection connection, String sql, Object... args)
@@ -97,7 +105,8 @@ public final class WorldStore {
 
     private static <T> T select(Connection connection, String sql, Row<T> reader, Object... args)
             throws SQLException {
-        try (var statement = prepare(connection, sql, args); var rows = statement.executeQuery()) {
+        try (var statement = prepare(connection, sql, args);
+                var rows = statement.executeQuery()) {
             return rows.next() ? reader.read(rows) : null;
         }
     }
@@ -131,7 +140,8 @@ public final class WorldStore {
     }
 
     private static long leaseMillis(Duration lease) {
-        if (lease == null || lease.compareTo(Duration.ofMillis(1)) < 0
+        if (lease == null
+                || lease.compareTo(Duration.ofMillis(1)) < 0
                 || lease.compareTo(MAX_LEASE) > 0) {
             throw new IllegalArgumentException("Lease duration must be between 1 ms and 1 hour");
         }
@@ -157,17 +167,18 @@ public final class WorldStore {
     }
 
     /**
-     * Creates the schema and initializes this world. Run once from a deployment process.
-     * Existing world data is retained.
+     * Creates the schema and initializes this world. Run once from a deployment process. Existing
+     * world data is retained.
      *
      * @throws SQLException if setup fails
      */
     public void initialize() throws SQLException {
         try (var connection = dataSource.getConnection();
-             var schema = WorldStore.class.getResourceAsStream("/open-world-schema.sql")) {
+                var schema = WorldStore.class.getResourceAsStream("/open-world-schema.sql")) {
             connection.setAutoCommit(true);
-            String sql = new String(Objects.requireNonNull(schema).readAllBytes(),
-                    StandardCharsets.UTF_8);
+            String sql =
+                    new String(
+                            Objects.requireNonNull(schema).readAllBytes(), StandardCharsets.UTF_8);
             try (var statement = connection.createStatement()) {
                 for (String command : sql.split(";")) {
                     if (!command.isBlank()) {
@@ -205,8 +216,8 @@ public final class WorldStore {
     }
 
     /**
-     * Registers or refreshes a worker. Use a unique process ID for each worker startup.
-     * An expired worker ID cannot be revived.
+     * Registers or refreshes a worker. Use a unique process ID for each worker startup. An expired
+     * worker ID cannot be revived.
      *
      * @param workerId process identifier
      * @param capacity maximum number of active zones assigned to this worker
@@ -221,26 +232,46 @@ public final class WorldStore {
         if (capacity <= 0) {
             throw new IllegalArgumentException("Expected a positive worker capacity");
         }
-        return transact((connection, now) -> {
-            long until = Math.addExact(now, millis);
-            Long current = select(connection, """
-                    SELECT expires_at FROM tenio_world_worker WHERE world_id = ? AND worker_id = ?
-                    """, row -> row.getLong(1), worldId, workerId);
-            if (current == null) {
-                execute(connection, "INSERT INTO tenio_world_worker VALUES (?, ?, ?, ?)",
-                        worldId, workerId, capacity, until);
-            } else {
-                if (current <= now || activeCount(connection, workerId, now) > capacity) {
-                    throw new WorldConflictException("Expired worker or capacity below active load");
-                }
-                execute(connection, """
-                        UPDATE tenio_world_worker SET capacity = ?, expires_at = ?
-                        WHERE world_id = ? AND worker_id = ?
-                        """, capacity, Math.max(current, until), worldId, workerId);
-                until = Math.max(current, until);
-            }
-            return until;
-        });
+        return transact(
+                (connection, now) -> {
+                    long until = Math.addExact(now, millis);
+                    Long current =
+                            select(
+                                    connection,
+                                    """
+                                            SELECT expires_at FROM tenio_world_worker
+                                            WHERE world_id = ? AND worker_id = ?
+                                            """,
+                                    row -> row.getLong(1),
+                                    worldId,
+                                    workerId);
+                    if (current == null) {
+                        execute(
+                                connection,
+                                "INSERT INTO tenio_world_worker VALUES (?, ?, ?, ?)",
+                                worldId,
+                                workerId,
+                                capacity,
+                                until);
+                    } else {
+                        if (current <= now || activeCount(connection, workerId, now) > capacity) {
+                            throw new WorldConflictException(
+                                    "Expired worker or capacity below active load");
+                        }
+                        execute(
+                                connection,
+                                """
+                                        UPDATE tenio_world_worker SET capacity = ?, expires_at = ?
+                                        WHERE world_id = ? AND worker_id = ?
+                                        """,
+                                capacity,
+                                Math.max(current, until),
+                                worldId,
+                                workerId);
+                        until = Math.max(current, until);
+                    }
+                    return until;
+                });
     }
 
     /**
@@ -255,37 +286,65 @@ public final class WorldStore {
     public Optional<ZoneLease> allocate(String zoneId, Duration duration) throws SQLException {
         WorldIdentifiers.requireId(zoneId);
         long millis = leaseMillis(duration);
-        return transact((connection, now) -> {
-            var previous = readLease(connection, zoneId);
-            if (live(previous, now)) {
-                return Optional.of(previous);
-            }
-            var worker = select(connection, """
-                    SELECT w.worker_id, w.expires_at
-                    FROM tenio_world_worker w LEFT JOIN tenio_world_zone z
-                      ON z.world_id = w.world_id AND z.worker_id = w.worker_id AND z.expires_at > ?
-                    WHERE w.world_id = ? AND w.expires_at > ?
-                    GROUP BY w.worker_id, w.capacity, w.expires_at
-                    HAVING COUNT(z.zone_id) < w.capacity
-                    ORDER BY CAST(COUNT(z.zone_id) AS DOUBLE PRECISION) / w.capacity, w.worker_id
-                    LIMIT 1
-                    """, row -> new Worker(row.getString(1), row.getLong(2)), now, worldId, now);
-            if (worker == null) {
-                return Optional.empty();
-            }
-            long epoch = previous == null ? 1 : Math.incrementExact(previous.epoch());
-            long deadline = Math.min(worker.deadline(), Math.addExact(now, millis));
-            if (previous == null) {
-                execute(connection, "INSERT INTO tenio_world_zone VALUES (?, ?, ?, ?, ?, FALSE)",
-                        worldId, zoneId, worker.id(), epoch, deadline);
-            } else {
-                execute(connection, """
-                        UPDATE tenio_world_zone SET worker_id = ?, epoch = ?, expires_at = ?, ready = FALSE
-                        WHERE world_id = ? AND zone_id = ?
-                        """, worker.id(), epoch, deadline, worldId, zoneId);
-            }
-            return Optional.of(new ZoneLease(worldId, zoneId, worker.id(), epoch, deadline));
-        });
+        return transact(
+                (connection, now) -> {
+                    var previous = readLease(connection, zoneId);
+                    if (live(previous, now)) {
+                        return Optional.of(previous);
+                    }
+                    var worker =
+                            select(
+                                    connection,
+                                    """
+                                            SELECT w.worker_id, w.expires_at
+                                            FROM tenio_world_worker w
+                                            LEFT JOIN tenio_world_zone z
+                                              ON z.world_id = w.world_id
+                                              AND z.worker_id = w.worker_id
+                                              AND z.expires_at > ?
+                                            WHERE w.world_id = ? AND w.expires_at > ?
+                                            GROUP BY w.worker_id, w.capacity, w.expires_at
+                                            HAVING COUNT(z.zone_id) < w.capacity
+                                            ORDER BY CAST(COUNT(z.zone_id) AS DOUBLE PRECISION)
+                                                     / w.capacity, w.worker_id
+                                            LIMIT 1
+                                            """,
+                                    row -> new Worker(row.getString(1), row.getLong(2)),
+                                    now,
+                                    worldId,
+                                    now);
+                    if (worker == null) {
+                        return Optional.empty();
+                    }
+                    long epoch = previous == null ? 1 : Math.incrementExact(previous.epoch());
+                    long deadline = Math.min(worker.deadline(), Math.addExact(now, millis));
+                    if (previous == null) {
+                        execute(
+                                connection,
+                                "INSERT INTO tenio_world_zone VALUES (?, ?, ?, ?, ?, FALSE)",
+                                worldId,
+                                zoneId,
+                                worker.id(),
+                                epoch,
+                                deadline);
+                    } else {
+                        execute(
+                                connection,
+                                """
+                                        UPDATE tenio_world_zone
+                                        SET worker_id = ?, epoch = ?,
+                                            expires_at = ?, ready = FALSE
+                                        WHERE world_id = ? AND zone_id = ?
+                                        """,
+                                worker.id(),
+                                epoch,
+                                deadline,
+                                worldId,
+                                zoneId);
+                    }
+                    return Optional.of(
+                            new ZoneLease(worldId, zoneId, worker.id(), epoch, deadline));
+                });
     }
 
     /**
@@ -297,10 +356,13 @@ public final class WorldStore {
      */
     public Optional<ZoneLease> route(String zoneId) throws SQLException {
         WorldIdentifiers.requireId(zoneId);
-        return transact((connection, now) -> {
-            var lease = readLease(connection, zoneId);
-            return live(lease, now) && ready(connection, zoneId) ? Optional.of(lease) : Optional.empty();
-        });
+        return transact(
+                (connection, now) -> {
+                    var lease = readLease(connection, zoneId);
+                    return live(lease, now) && ready(connection, zoneId)
+                            ? Optional.of(lease)
+                            : Optional.empty();
+                });
     }
 
     /**
@@ -322,29 +384,47 @@ public final class WorldStore {
         if (limit < 1 || limit > 1000) {
             throw new IllegalArgumentException("Invalid assignment page size");
         }
-        return transact((connection, now) -> {
-            var page = new ArrayList<ZoneLease>();
-            try (var statement = prepare(connection, """
-                    SELECT z.zone_id, z.epoch, LEAST(z.expires_at, w.expires_at)
-                    FROM tenio_world_zone z JOIN tenio_world_worker w
-                      ON z.world_id = w.world_id AND z.worker_id = w.worker_id
-                    WHERE z.world_id = ? AND z.worker_id = ? AND z.zone_id > ?
-                      AND z.expires_at > ? AND w.expires_at > ?
-                    ORDER BY z.zone_id LIMIT ?
-                    """, worldId, workerId, afterZone, now, now, limit);
-                 var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    page.add(new ZoneLease(worldId, rows.getString(1), workerId, rows.getLong(2),
-                            rows.getLong(3)));
-                }
-            }
-            return List.copyOf(page);
-        });
+        return transact(
+                (connection, now) -> {
+                    var page = new ArrayList<ZoneLease>();
+                    try (var statement =
+                                 prepare(
+                                         connection,
+                                         """
+                                                 SELECT z.zone_id, z.epoch,
+                                                        LEAST(z.expires_at, w.expires_at)
+                                                 FROM tenio_world_zone z JOIN tenio_world_worker w
+                                                   ON z.world_id = w.world_id
+                                                   AND z.worker_id = w.worker_id
+                                                 WHERE z.world_id = ? AND z.worker_id = ?
+                                                   AND z.zone_id > ?
+                                                   AND z.expires_at > ? AND w.expires_at > ?
+                                                 ORDER BY z.zone_id LIMIT ?
+                                                 """,
+                                         worldId,
+                                         workerId,
+                                         afterZone,
+                                         now,
+                                         now,
+                                         limit);
+                         var rows = statement.executeQuery()) {
+                        while (rows.next()) {
+                            page.add(
+                                    new ZoneLease(
+                                            worldId,
+                                            rows.getString(1),
+                                            workerId,
+                                            rows.getLong(2),
+                                            rows.getLong(3)));
+                        }
+                    }
+                    return List.copyOf(page);
+                });
     }
 
     /**
-     * Publishes or withdraws a zone route without surrendering the assignment.
-     * Publish only after restore completes. Withdraw before draining application traffic.
+     * Publishes or withdraws a zone route without surrendering the assignment. Publish only after
+     * restore completes. Withdraw before draining application traffic.
      *
      * @param lease active assignment token
      * @param ready whether the zone can accept routed gameplay
@@ -352,13 +432,20 @@ public final class WorldStore {
      * @throws WorldConflictException if the assignment is stale
      */
     public void setReady(ZoneLease lease, boolean ready) throws SQLException {
-        transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            execute(connection, """
-                    UPDATE tenio_world_zone SET ready = ? WHERE world_id = ? AND zone_id = ?
-                    """, ready, worldId, lease.zoneId());
-            return null;
-        });
+        transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    execute(
+                            connection,
+                            """
+                                    UPDATE tenio_world_zone SET ready = ?
+                                    WHERE world_id = ? AND zone_id = ?
+                                    """,
+                            ready,
+                            worldId,
+                            lease.zoneId());
+                    return null;
+                });
     }
 
     /**
@@ -372,19 +459,40 @@ public final class WorldStore {
      */
     public ZoneLease renew(ZoneLease lease, Duration duration) throws SQLException {
         long millis = leaseMillis(duration);
-        return transact((connection, now) -> {
-            var current = requireLease(connection, lease, now);
-            Long workerDeadline = select(connection, """
-                    SELECT expires_at FROM tenio_world_worker WHERE world_id = ? AND worker_id = ?
-                    """, row -> row.getLong(1), worldId, current.workerId());
-            long deadline = Math.min(Objects.requireNonNull(workerDeadline),
-                    Math.max(current.expiresAtMillis(), Math.addExact(now, millis)));
-            execute(connection, """
-                    UPDATE tenio_world_zone SET expires_at = ? WHERE world_id = ? AND zone_id = ?
-                    """, deadline, worldId, current.zoneId());
-            return new ZoneLease(worldId, current.zoneId(), current.workerId(), current.epoch(),
-                    deadline);
-        });
+        return transact(
+                (connection, now) -> {
+                    var current = requireLease(connection, lease, now);
+                    Long workerDeadline =
+                            select(
+                                    connection,
+                                    """
+                                            SELECT expires_at FROM tenio_world_worker
+                                            WHERE world_id = ? AND worker_id = ?
+                                            """,
+                                    row -> row.getLong(1),
+                                    worldId,
+                                    current.workerId());
+                    long deadline =
+                            Math.min(
+                                    Objects.requireNonNull(workerDeadline),
+                                    Math.max(
+                                            current.expiresAtMillis(), Math.addExact(now, millis)));
+                    execute(
+                            connection,
+                            """
+                                    UPDATE tenio_world_zone SET expires_at = ?
+                                    WHERE world_id = ? AND zone_id = ?
+                                    """,
+                            deadline,
+                            worldId,
+                            current.zoneId());
+                    return new ZoneLease(
+                            worldId,
+                            current.zoneId(),
+                            current.workerId(),
+                            current.epoch(),
+                            deadline);
+                });
     }
 
     /**
@@ -395,14 +503,20 @@ public final class WorldStore {
      * @throws WorldConflictException if the assignment is stale
      */
     public void release(ZoneLease lease) throws SQLException {
-        transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            execute(connection, """
-                    UPDATE tenio_world_zone SET expires_at = ?, ready = FALSE
-                    WHERE world_id = ? AND zone_id = ?
-                    """, now, worldId, lease.zoneId());
-            return null;
-        });
+        transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    execute(
+                            connection,
+                            """
+                                    UPDATE tenio_world_zone SET expires_at = ?, ready = FALSE
+                                    WHERE world_id = ? AND zone_id = ?
+                                    """,
+                            now,
+                            worldId,
+                            lease.zoneId());
+                    return null;
+                });
     }
 
     /**
@@ -449,26 +563,41 @@ public final class WorldStore {
      * @throws SQLException           if the operation fails
      * @throws WorldConflictException if the assignment is stale
      */
-    public List<StoredEntity> restore(ZoneLease lease, long afterId, int limit) throws SQLException {
+    public List<StoredEntity> restore(ZoneLease lease, long afterId, int limit)
+            throws SQLException {
         if (afterId < 0 || limit < 1 || limit > 1000) {
             throw new IllegalArgumentException("Invalid restore page bounds");
         }
-        return transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            var page = new ArrayList<StoredEntity>();
-            try (var statement = prepare(connection, """
-                    SELECT entity_id, revision, payload FROM tenio_world_entity
-                    WHERE world_id = ? AND zone_id = ? AND entity_id > ? AND deleted = FALSE
-                    ORDER BY entity_id LIMIT ?
-                    """, worldId, lease.zoneId(), afterId, limit);
-                 var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    page.add(new StoredEntity(rows.getLong(1), lease.zoneId(), rows.getLong(2),
-                            rows.getBytes(3)));
-                }
-            }
-            return List.copyOf(page);
-        });
+        return transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    var page = new ArrayList<StoredEntity>();
+                    try (var statement =
+                                 prepare(
+                                         connection,
+                                         """
+                                                 SELECT entity_id, revision, payload
+                                                 FROM tenio_world_entity
+                                                 WHERE world_id = ? AND zone_id = ?
+                                                   AND entity_id > ? AND deleted = FALSE
+                                                 ORDER BY entity_id LIMIT ?
+                                                 """,
+                                         worldId,
+                                         lease.zoneId(),
+                                         afterId,
+                                         limit);
+                         var rows = statement.executeQuery()) {
+                        while (rows.next()) {
+                            page.add(
+                                    new StoredEntity(
+                                            rows.getLong(1),
+                                            lease.zoneId(),
+                                            rows.getLong(2),
+                                            rows.getBytes(3)));
+                        }
+                    }
+                    return List.copyOf(page);
+                });
     }
 
     /**
@@ -481,19 +610,32 @@ public final class WorldStore {
      */
     public Optional<StoredEntity> load(ZoneLease lease, long entityId) throws SQLException {
         requireEntity(entityId, 0);
-        return transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            return Optional.ofNullable(select(connection, """
-                            SELECT revision, payload FROM tenio_world_entity
-                            WHERE world_id = ? AND zone_id = ? AND entity_id = ? AND deleted = FALSE
-                            """, row -> new StoredEntity(entityId, lease.zoneId(), row.getLong(1), row.getBytes(2)),
-                    worldId, lease.zoneId(), entityId));
-        });
+        return transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    return Optional.ofNullable(
+                            select(
+                                    connection,
+                                    """
+                                            SELECT revision, payload FROM tenio_world_entity
+                                            WHERE world_id = ? AND zone_id = ?
+                                              AND entity_id = ? AND deleted = FALSE
+                                            """,
+                                    row ->
+                                            new StoredEntity(
+                                                    entityId,
+                                                    lease.zoneId(),
+                                                    row.getLong(1),
+                                                    row.getBytes(2)),
+                                    worldId,
+                                    lease.zoneId(),
+                                    entityId));
+                });
     }
 
     /**
-     * Resolves the durable owner of an existing entity, including while its zone is not ready.
-     * Use {@link #route(String)} to confirm a live destination before routing a session.
+     * Resolves the durable owner of an existing entity, including while its zone is not ready. Use
+     * {@link #route(String)} to confirm a live destination before routing a session.
      *
      * @param entityId durable entity identifier
      * @return durable owner zone ID, or empty when absent or deleted
@@ -501,10 +643,19 @@ public final class WorldStore {
      */
     public Optional<String> owner(long entityId) throws SQLException {
         requireEntity(entityId, 0);
-        return transact((connection, now) -> Optional.ofNullable(select(connection, """
-                SELECT zone_id FROM tenio_world_entity
-                WHERE world_id = ? AND entity_id = ? AND deleted = FALSE
-                """, row -> row.getString(1), worldId, entityId)));
+        return transact(
+                (connection, now) ->
+                        Optional.ofNullable(
+                                select(
+                                        connection,
+                                        """
+                                                SELECT zone_id FROM tenio_world_entity
+                                                WHERE world_id = ? AND entity_id = ?
+                                                  AND deleted = FALSE
+                                                """,
+                                        row -> row.getString(1),
+                                        worldId,
+                                        entityId)));
     }
 
     /**
@@ -518,32 +669,47 @@ public final class WorldStore {
      * @return arrivals in entity ID order
      * @throws SQLException if reading fails
      */
-    public List<WorldArrival> arrivals(ZoneLease lease, long afterId, int limit) throws SQLException {
+    public List<WorldArrival> arrivals(ZoneLease lease, long afterId, int limit)
+            throws SQLException {
         if (afterId < 0 || limit < 1 || limit > 1000) {
             throw new IllegalArgumentException("Invalid arrival page bounds");
         }
-        return transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            var page = new ArrayList<WorldArrival>();
-            try (var statement = prepare(connection, """
-                    SELECT entity_id, revision, payload, arrival_id FROM tenio_world_entity
-                    WHERE world_id = ? AND zone_id = ? AND arrival_id IS NOT NULL AND entity_id > ?
-                    ORDER BY entity_id LIMIT ?
-                    """, worldId, lease.zoneId(), afterId, limit);
-                 var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    var state = new StoredEntity(rows.getLong(1), lease.zoneId(), rows.getLong(2),
-                            rows.getBytes(3));
-                    page.add(new WorldArrival(UUID.fromString(rows.getString(4)), state));
-                }
-            }
-            return List.copyOf(page);
-        });
+        return transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    var page = new ArrayList<WorldArrival>();
+                    try (var statement =
+                                 prepare(
+                                         connection,
+                                         """
+                                                 SELECT entity_id, revision, payload, arrival_id
+                                                 FROM tenio_world_entity
+                                                 WHERE world_id = ? AND zone_id = ?
+                                                   AND arrival_id IS NOT NULL AND entity_id > ?
+                                                 ORDER BY entity_id LIMIT ?
+                                                 """,
+                                         worldId,
+                                         lease.zoneId(),
+                                         afterId,
+                                         limit);
+                         var rows = statement.executeQuery()) {
+                        while (rows.next()) {
+                            var state =
+                                    new StoredEntity(
+                                            rows.getLong(1),
+                                            lease.zoneId(),
+                                            rows.getLong(2),
+                                            rows.getBytes(3));
+                            page.add(new WorldArrival(UUID.fromString(rows.getString(4)), state));
+                        }
+                    }
+                    return List.copyOf(page);
+                });
     }
 
     /**
-     * Clears the pending arrival after the destination writer has installed the entity.
-     * A durable checkpoint remains available even if the worker crashes after acknowledgment.
+     * Clears the pending arrival after the destination writer has installed the entity. A durable
+     * checkpoint remains available even if the worker crashes after acknowledgment.
      *
      * @param lease   active destination assignment used by the importer
      * @param arrival pending arrival to acknowledge
@@ -552,19 +718,28 @@ public final class WorldStore {
      */
     public boolean acknowledgeArrival(ZoneLease lease, WorldArrival arrival) throws SQLException {
         Objects.requireNonNull(arrival, "arrival");
-        return transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            var state = arrival.entity();
-            if (!lease.zoneId().equals(state.zoneId())) {
-                return false;
-            }
-            return execute(connection, """
-                            UPDATE tenio_world_entity SET arrival_id = NULL
-                            WHERE world_id = ? AND zone_id = ? AND entity_id = ? AND revision = ?
-                              AND arrival_id = ? AND deleted = FALSE
-                            """, worldId, lease.zoneId(), state.entityId(), state.revision(),
-                    arrival.requestId().toString()) == 1;
-        });
+        return transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    var state = arrival.entity();
+                    if (!lease.zoneId().equals(state.zoneId())) {
+                        return false;
+                    }
+                    return execute(
+                            connection,
+                            """
+                                    UPDATE tenio_world_entity SET arrival_id = NULL
+                                    WHERE world_id = ? AND zone_id = ? AND entity_id = ?
+                                      AND revision = ? AND arrival_id = ?
+                                      AND deleted = FALSE
+                                    """,
+                            worldId,
+                            lease.zoneId(),
+                            state.entityId(),
+                            state.revision(),
+                            arrival.requestId().toString())
+                            == 1;
+                });
     }
 
     /**
@@ -582,68 +757,146 @@ public final class WorldStore {
         String hash = fingerprint(payload);
         var source = request.source();
         requireWorld(source);
-        return transact((connection, now) -> {
-            String requestId = request.requestId().toString();
-            var receipt = select(connection, """
-                    SELECT entity_id, source_zone, source_worker, source_epoch, target_zone,
-                           expected_revision, result_revision, payload_hash
-                    FROM tenio_world_transfer WHERE world_id = ? AND request_id = ?
-                    """, row -> readReceipt(row, request, hash), worldId, requestId);
-            if (receipt != null) {
-                return receipt;
-            }
-            requireLease(connection, source, now);
-            if (!live(readLease(connection, request.targetZone()), now)
-                    || !ready(connection, request.targetZone())) {
-                throw new WorldConflictException("Destination has no active route");
-            }
-            long revision = Math.incrementExact(request.expectedRevision());
-            replaceEntity(connection, source.zoneId(), request.targetZone(), request.entityId(),
-                    request.expectedRevision(), revision, payload, false, requestId);
-            execute(connection, """
-                            INSERT INTO tenio_world_transfer VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """, worldId, requestId, request.entityId(), source.zoneId(), source.workerId(),
-                    source.epoch(), request.targetZone(), request.expectedRevision(), revision, hash);
-            return new TransferReceipt(request.requestId(), request.entityId(), source.zoneId(),
-                    request.targetZone(), revision);
-        });
+        return transact(
+                (connection, now) -> {
+                    String requestId = request.requestId().toString();
+                    var receipt =
+                            select(
+                                    connection,
+                                    """
+                                            SELECT entity_id, source_zone, source_worker,
+                                                   source_epoch, target_zone,
+                                                   expected_revision, result_revision, payload_hash
+                                            FROM tenio_world_transfer
+                                            WHERE world_id = ? AND request_id = ?
+                                            """,
+                                    row -> readReceipt(row, request, hash),
+                                    worldId,
+                                    requestId);
+                    if (receipt != null) {
+                        return receipt;
+                    }
+                    requireLease(connection, source, now);
+                    if (!live(readLease(connection, request.targetZone()), now)
+                            || !ready(connection, request.targetZone())) {
+                        throw new WorldConflictException("Destination has no active route");
+                    }
+                    long revision = Math.incrementExact(request.expectedRevision());
+                    replaceEntity(
+                            connection,
+                            source.zoneId(),
+                            request.targetZone(),
+                            request.entityId(),
+                            request.expectedRevision(),
+                            revision,
+                            payload,
+                            false,
+                            requestId);
+                    execute(
+                            connection,
+                            """
+                                    INSERT INTO tenio_world_transfer
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                            worldId,
+                            requestId,
+                            request.entityId(),
+                            source.zoneId(),
+                            source.workerId(),
+                            source.epoch(),
+                            request.targetZone(),
+                            request.expectedRevision(),
+                            revision,
+                            hash);
+                    return new TransferReceipt(
+                            request.requestId(),
+                            request.entityId(),
+                            source.zoneId(),
+                            request.targetZone(),
+                            revision);
+                });
     }
 
-    private long writeEntity(ZoneLease lease, long entityId, long expectedRevision,
-                             byte[] payload, boolean deleted) throws SQLException {
+    private long writeEntity(
+            ZoneLease lease, long entityId, long expectedRevision, byte[] payload, boolean deleted)
+            throws SQLException {
         requireEntity(entityId, expectedRevision);
         long revision = Math.incrementExact(expectedRevision);
-        return transact((connection, now) -> {
-            requireLease(connection, lease, now);
-            if (expectedRevision == 0) {
-                var existing = select(connection, """
-                        SELECT revision FROM tenio_world_entity WHERE world_id = ? AND entity_id = ?
-                        """, row -> row.getLong(1), worldId, entityId);
-                if (existing != null) {
-                    throw new WorldConflictException("Entity ID has already been used");
-                }
-                execute(connection, "INSERT INTO tenio_world_entity VALUES (?, ?, ?, ?, ?, ?, NULL)",
-                        worldId, entityId, lease.zoneId(), revision, false, payload);
-            } else {
-                replaceEntity(connection, lease.zoneId(), lease.zoneId(), entityId,
-                        expectedRevision, revision, payload, deleted, null);
-            }
-            return revision;
-        });
+        return transact(
+                (connection, now) -> {
+                    requireLease(connection, lease, now);
+                    if (expectedRevision == 0) {
+                        var existing =
+                                select(
+                                        connection,
+                                        """
+                                                SELECT revision FROM tenio_world_entity
+                                                WHERE world_id = ? AND entity_id = ?
+                                                """,
+                                        row -> row.getLong(1),
+                                        worldId,
+                                        entityId);
+                        if (existing != null) {
+                            throw new WorldConflictException("Entity ID has already been used");
+                        }
+                        execute(
+                                connection,
+                                "INSERT INTO tenio_world_entity VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                                worldId,
+                                entityId,
+                                lease.zoneId(),
+                                revision,
+                                false,
+                                payload);
+                    } else {
+                        replaceEntity(
+                                connection,
+                                lease.zoneId(),
+                                lease.zoneId(),
+                                entityId,
+                                expectedRevision,
+                                revision,
+                                payload,
+                                deleted,
+                                null);
+                    }
+                    return revision;
+                });
     }
 
-    private void replaceEntity(Connection connection, String sourceZone, String targetZone,
-                               long entityId, long expected, long revision, byte[] payload,
-                               boolean deleted, String arrivalId) throws SQLException {
-        int affected = execute(connection, """
-                        UPDATE tenio_world_entity SET zone_id = ?, revision = ?, deleted = ?, payload = ?,
-                          arrival_id = ?
-                        WHERE world_id = ? AND entity_id = ? AND zone_id = ? AND revision = ? AND deleted = FALSE
-                          AND arrival_id IS NULL
-                        """, targetZone, revision, deleted, payload, arrivalId, worldId, entityId, sourceZone,
-                expected);
+    private void replaceEntity(
+            Connection connection,
+            String sourceZone,
+            String targetZone,
+            long entityId,
+            long expected,
+            long revision,
+            byte[] payload,
+            boolean deleted,
+            String arrivalId)
+            throws SQLException {
+        int affected =
+                execute(
+                        connection,
+                        """
+                                UPDATE tenio_world_entity
+                                SET zone_id = ?, revision = ?, deleted = ?, payload = ?,
+                                    arrival_id = ?
+                                WHERE world_id = ? AND entity_id = ? AND zone_id = ?
+                                  AND revision = ? AND deleted = FALSE AND arrival_id IS NULL
+                                """,
+                        targetZone,
+                        revision,
+                        deleted,
+                        payload,
+                        arrivalId,
+                        worldId,
+                        entityId,
+                        sourceZone,
+                        expected);
         if (affected != 1) {
-            throw new WorldConflictException("Entity ownership, revision or arrival state has changed");
+            throw new WorldConflictException(
+                    "Entity ownership, revision or arrival state has changed");
         }
     }
 
@@ -651,7 +904,8 @@ public final class WorldStore {
             throws SQLException {
         requireWorld(token);
         var current = readLease(connection, token.zoneId());
-        if (!live(current, now) || current.epoch() != token.epoch()
+        if (!live(current, now)
+                || current.epoch() != token.epoch()
                 || !current.workerId().equals(token.workerId())) {
             throw new WorldConflictException("Stale zone lease");
         }
@@ -665,27 +919,44 @@ public final class WorldStore {
     }
 
     private boolean ready(Connection connection, String zoneId) throws SQLException {
-        return Boolean.TRUE.equals(select(connection, """
-                SELECT ready FROM tenio_world_zone WHERE world_id = ? AND zone_id = ?
-                """, row -> row.getBoolean(1), worldId, zoneId));
+        return Boolean.TRUE.equals(
+                select(
+                        connection,
+                        """
+                                SELECT ready FROM tenio_world_zone
+                                WHERE world_id = ? AND zone_id = ?
+                                """,
+                        row -> row.getBoolean(1),
+                        worldId,
+                        zoneId));
     }
 
     private ZoneLease readLease(Connection connection, String zoneId) throws SQLException {
-        return select(connection, """
+        return select(
+                connection,
+                """
                         SELECT z.worker_id, z.epoch, LEAST(z.expires_at, w.expires_at)
                         FROM tenio_world_zone z JOIN tenio_world_worker w
                           ON z.world_id = w.world_id AND z.worker_id = w.worker_id
                         WHERE z.world_id = ? AND z.zone_id = ?
-                        """, row -> new ZoneLease(worldId, zoneId, row.getString(1), row.getLong(2),
-                        row.getLong(3)),
-                worldId, zoneId);
+                        """,
+                row -> new ZoneLease(
+                        worldId, zoneId, row.getString(1), row.getLong(2), row.getLong(3)),
+                worldId,
+                zoneId);
     }
 
     private long activeCount(Connection connection, String workerId, long now) throws SQLException {
-        return select(connection, """
-                SELECT COUNT(*) FROM tenio_world_zone WHERE world_id = ? AND worker_id = ?
-                AND expires_at > ?
-                """, row -> row.getLong(1), worldId, workerId, now);
+        return select(
+                connection,
+                """
+                        SELECT COUNT(*) FROM tenio_world_zone WHERE world_id = ? AND worker_id = ?
+                        AND expires_at > ?
+                        """,
+                row -> row.getLong(1),
+                worldId,
+                workerId,
+                now);
     }
 
     private <T> T transact(Transaction<T> operation) throws SQLException {
@@ -693,9 +964,15 @@ public final class WorldStore {
             connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
             try {
-                var found = select(connection, """
-                        SELECT world_id FROM tenio_world WHERE world_id = ? FOR UPDATE
-                        """, row -> row.getString(1), worldId);
+                var found =
+                        select(
+                                connection,
+                                """
+                                        SELECT world_id FROM tenio_world
+                                        WHERE world_id = ? FOR UPDATE
+                                        """,
+                                row -> row.getString(1),
+                                worldId);
                 if (found == null) {
                     throw new SQLException("The world must be initialized before use");
                 }

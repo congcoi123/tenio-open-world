@@ -33,8 +33,8 @@ package com.tenio.openworld;
  * @param epoch           positive assignment generation
  * @param expiresAtMillis database-clock lease deadline
  */
-public record ZoneLease(String worldId, String zoneId, String workerId, long epoch,
-                        long expiresAtMillis) {
+public record ZoneLease(
+        String worldId, String zoneId, String workerId, long epoch, long expiresAtMillis) {
 
     /**
      * Validates assignment identity.

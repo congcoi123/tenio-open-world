@@ -35,6 +35,6 @@ import java.util.UUID;
  * @param targetZone destination owner at commit
  * @param revision   committed destination revision
  */
-public record TransferReceipt(UUID requestId, long entityId, String sourceZone, String targetZone,
-                              long revision) {
+public record TransferReceipt(
+        UUID requestId, long entityId, String sourceZone, String targetZone, long revision) {
 }

@@ -37,8 +37,13 @@ import java.util.UUID;
  * @param expectedRevision last known persisted entity version
  * @param payload          complete destination snapshot captured after source input has stopped
  */
-public record TransferRequest(UUID requestId, ZoneLease source, String targetZone, long entityId,
-                              long expectedRevision, byte[] payload) {
+public record TransferRequest(
+        UUID requestId,
+        ZoneLease source,
+        String targetZone,
+        long entityId,
+        long expectedRevision,
+        byte[] payload) {
 
     /**
      * Creates a request and copies its payload.

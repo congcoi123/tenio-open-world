@@ -66,7 +66,8 @@ class WorldStoreTest {
         return source;
     }
 
-    private static ZoneLease workerAndZone(WorldStore store, String worker, String zone, int capacity)
+    private static ZoneLease workerAndZone(
+            WorldStore store, String worker, String zone, int capacity)
             throws SQLException {
         store.heartbeat(worker, capacity, LEASE);
         var lease = store.allocate(zone, LEASE).orElseThrow();
@@ -83,7 +84,7 @@ class WorldStoreTest {
         var old = first.allocate("town", LEASE).orElseThrow();
         assertEquals(1, first.checkpoint(old, 42, 0, FIRST));
         try (var connection = dataSource(url).getConnection();
-             var statement = connection.createStatement()) {
+                var statement = connection.createStatement()) {
             statement.execute("SHUTDOWN");
         }
         now.addAndGet(LEASE.toMillis());
@@ -117,8 +118,8 @@ class WorldStoreTest {
         assertTrue(store.load(lease, 7).isEmpty());
         assertThrows(WorldConflictException.class, () -> store.checkpoint(lease, 7, 0, FIRST));
         assertThrows(WorldConflictException.class, () -> store.checkpoint(lease, 7, 2, FIRST));
-        assertThrows(IllegalArgumentException.class,
-                () -> store.checkpoint(lease, 10, 0, new byte[65]));
+        assertThrows(
+                IllegalArgumentException.class, () -> store.checkpoint(lease, 10, 0, new byte[65]));
     }
 
     @Test
@@ -190,13 +191,15 @@ class WorldStoreTest {
         assertArrayEquals(ARRIVAL, targetStore.load(target, 5).orElseThrow().payload());
         var pending = targetStore.arrivals(target, 0, 1).getFirst();
         assertEquals(request.requestId(), pending.requestId());
-        assertThrows(WorldConflictException.class, () -> targetStore.checkpoint(target, 5, 2, FIRST));
+        assertThrows(
+                WorldConflictException.class, () -> targetStore.checkpoint(target, 5, 2, FIRST));
         assertFalse(sourceStore.acknowledgeArrival(source, pending));
         assertTrue(targetStore.acknowledgeArrival(target, pending));
         assertFalse(targetStore.acknowledgeArrival(target, pending));
         assertTrue(targetStore.arrivals(target, 0, 1).isEmpty());
         assertEquals(3, targetStore.checkpoint(target, 5, 2, FIRST));
-        assertThrows(WorldConflictException.class, () -> sourceStore.checkpoint(source, 5, 1, FIRST));
+        assertThrows(
+                WorldConflictException.class, () -> sourceStore.checkpoint(source, 5, 1, FIRST));
         var different = new TransferRequest(request.requestId(), source, "forest", 5, 1, FIRST);
         assertThrows(WorldConflictException.class, () -> targetStore.transfer(different));
         now.addAndGet(LEASE.toMillis());
@@ -217,10 +220,13 @@ class WorldStoreTest {
             var allocations = new ArrayList<java.util.concurrent.Future<Boolean>>();
             for (int i = 0; i < 8; i++) {
                 String zone = "new-" + i;
-                allocations.add(executor.submit(() -> {
-                    gate.await();
-                    return store(url, "world").allocate(zone, LEASE).isPresent();
-                }));
+                allocations.add(
+                        executor.submit(
+                                () -> {
+                                    gate.await();
+                                    return store(url, "world").allocate(zone, LEASE).isPresent();
+                                })
+                );
             }
             gate.countDown();
             int assigned = 0;
@@ -233,18 +239,24 @@ class WorldStoreTest {
 
             coordinator.checkpoint(source, 3, 0, FIRST);
             var start = new CountDownLatch(1);
-            var left = executor.submit(() -> {
-                start.await();
-                return transferOrReject(url, source, first.zoneId());
-            });
-            var right = executor.submit(() -> {
-                start.await();
-                return transferOrReject(url, source, second.zoneId());
-            });
+            var left = executor.submit(
+                    () -> {
+                        start.await();
+                        return transferOrReject(url, source, first.zoneId());
+                    }
+            );
+            var right = executor.submit(
+                    () -> {
+                        start.await();
+                        return transferOrReject(url, source, second.zoneId());
+                    }
+            );
             start.countDown();
             assertTrue(left.get(10, TimeUnit.SECONDS) ^ right.get(10, TimeUnit.SECONDS));
             assertFalse(coordinator.load(source, 3).isPresent());
-            assertTrue(coordinator.load(first, 3).isPresent() ^ coordinator.load(second, 3).isPresent());
+            assertTrue(
+                    coordinator.load(first, 3).isPresent()
+                            ^ coordinator.load(second, 3).isPresent());
         }
     }
 
@@ -257,10 +269,12 @@ class WorldStoreTest {
         final var target = workerAndZone(store, "target-worker", "target", 1);
         store.checkpoint(source, 5, 0, FIRST);
         try (var connection = dataSource(url).getConnection();
-             var statement = connection.createStatement()) {
-            statement.execute("""
-                    ALTER TABLE tenio_world_transfer ADD CONSTRAINT test_reject CHECK (result_revision < 2)
-                    """);
+                var statement = connection.createStatement()) {
+            statement.execute(
+                    """
+                            ALTER TABLE tenio_world_transfer
+                            ADD CONSTRAINT test_reject CHECK (result_revision < 2)
+                            """);
         }
         var request = new TransferRequest(UUID.randomUUID(), source, "target", 5, 1, ARRIVAL);
         assertThrows(SQLException.class, () -> store.transfer(request));
@@ -280,12 +294,14 @@ class WorldStoreTest {
         var destinationStore = new WorldStore(dataSource(url), "world", 64);
         var destination = workerAndZone(destinationStore, "forest-worker", "forest", 1);
         long revision = sourceStore.checkpoint(source, 42, 0, FIRST);
-        var request = new TransferRequest(UUID.randomUUID(), source, "forest", 42, revision, ARRIVAL);
+        var request = new TransferRequest(
+                UUID.randomUUID(), source, "forest", 42, revision, ARRIVAL);
         var receipt = sourceStore.transfer(request);
         var arrival = destinationStore.arrivals(destination, 0, 1).getFirst();
         assertEquals(receipt.requestId(), arrival.requestId());
         assertTrue(destinationStore.acknowledgeArrival(destination, arrival));
-        assertArrayEquals(ARRIVAL, destinationStore.restore(destination, 0, 1).getFirst().payload());
+        assertArrayEquals(
+                ARRIVAL, destinationStore.restore(destination, 0, 1).getFirst().payload());
         assertTrue(sourceStore.restore(source, 0, 1).isEmpty());
     }
 
@@ -303,8 +319,8 @@ class WorldStoreTest {
         var replacement = store.allocate("target", LEASE).orElseThrow();
         assertEquals(destination.epoch() + 1, replacement.epoch());
         assertTrue(store.route("target").isEmpty());
-        assertThrows(WorldConflictException.class,
-                () -> store.acknowledgeArrival(destination, arrival));
+        assertThrows(
+                WorldConflictException.class, () -> store.acknowledgeArrival(destination, arrival));
         var recovered = store.arrivals(replacement, 0, 1).getFirst();
         assertEquals(receipt.requestId(), recovered.requestId());
         assertArrayEquals(ARRIVAL, recovered.entity().payload());

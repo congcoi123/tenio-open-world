@@ -144,6 +144,27 @@ from the module root.
 mvn clean install
 ```
 
+The build produces the library, sources, and Javadoc JARs in `target/`. The library JAR
+includes the JDBC schema. Checkstyle, the embedded H2 tests, and the 80% line-coverage check
+run as part of the build.
+
+GPG signing remains enabled during `verify`, so both `install` and `deploy` require GPG and
+an available signing key. To verify the build locally without signing, skip only that step
+for the current command.
+
+```sh
+mvn -Dgpg.skip=true clean install
+```
+
+For a Maven Central release, configure the `central` server in Maven `settings.xml` with
+a Central Portal token and make your GPG signing key available. Run from the module root.
+
+```sh
+mvn clean deploy
+```
+
+Review the validated deployment in the Central Portal before publishing it.
+
 For multiple game processes, point each process at the same PostgreSQL database using your
 application's JDBC driver and connection pool. Set connection, statement, and lock timeouts
 appropriate to your lease intervals. The [schema](./src/main/resources/open-world-schema.sql)

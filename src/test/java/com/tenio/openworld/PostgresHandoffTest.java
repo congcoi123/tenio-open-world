@@ -31,6 +31,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.sql.DataSource;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -59,7 +60,8 @@ class PostgresHandoffTest {
     static DataSource postgres() throws ReflectiveOperationException {
         var type = Class.forName("org.postgresql.ds.PGSimpleDataSource");
         var source = type.getConstructor().newInstance();
-        type.getMethod("setURL", String.class).invoke(source, System.getenv("TENIO_TEST_POSTGRES_URL"));
+        type.getMethod("setURL", String.class)
+                .invoke(source, System.getenv("TENIO_TEST_POSTGRES_URL"));
         var user = System.getenv("TENIO_TEST_POSTGRES_USER");
         if (user != null) {
             type.getMethod("setUser", String.class).invoke(source, user);
@@ -90,10 +92,17 @@ class PostgresHandoffTest {
         assertEquals("forest", store.owner(87).orElseThrow());
         assertThrows(WorldConflictException.class, () -> store.checkpoint(source, 87, 1, PAYLOAD));
         var output = temporaryDirectory.resolve("destination.log");
-        var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java")
-                .toString(), "-cp", System.getProperty("java.class.path"),
-                Destination.class.getName(), worldId, request.requestId().toString())
-                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        var child =
+                new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        Destination.class.getName(),
+                        worldId,
+                        request.requestId().toString())
+                        .redirectErrorStream(true)
+                        .redirectOutput(output.toFile())
+                        .start();
         try {
             assertTrue(child.waitFor(15, TimeUnit.SECONDS), "Destination process did not exit");
             assertEquals(0, child.exitValue(), Files.readString(output));

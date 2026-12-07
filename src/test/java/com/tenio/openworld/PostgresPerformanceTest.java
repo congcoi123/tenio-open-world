@@ -55,8 +55,8 @@ class PostgresPerformanceTest {
     private static final byte[] PAYLOAD = new byte[1024];
 
     private static void measure(int clients) throws Exception {
-        var store = new WorldStore(PostgresHandoffTest.postgres(), "bench-" + UUID.randomUUID(),
-                PAYLOAD.length);
+        var store = new WorldStore(
+                PostgresHandoffTest.postgres(), "bench-" + UUID.randomUUID(), PAYLOAD.length);
         store.initialize();
         store.heartbeat("worker", clients * 2, LEASE);
         var checkpoints = new long[clients * SAMPLES];
@@ -72,12 +72,14 @@ class PostgresPerformanceTest {
                     var target = store.allocate("target-" + index, LEASE).orElseThrow();
                     store.setReady(source, true);
                     store.setReady(target, true);
-                    tasks.add(executor.submit(() -> {
-                        ready.countDown();
-                        start.await();
-                        runClient(store, source, target, index, checkpoints, handoffs);
-                        return null;
-                    }));
+                    tasks.add(executor.submit(
+                            () -> {
+                                ready.countDown();
+                                start.await();
+                                runClient(store, source, target, index, checkpoints, handoffs);
+                                return null;
+                            })
+                    );
                 }
                 ready.await();
             } finally {
@@ -91,16 +93,22 @@ class PostgresPerformanceTest {
         printResults("handoff", clients, handoffs);
     }
 
-    private static void runClient(WorldStore store, ZoneLease source, ZoneLease target, int index,
-                                  long[] checkpoints, long[] handoffs) throws Exception {
+    private static void runClient(
+            WorldStore store,
+            ZoneLease source,
+            ZoneLease target,
+            int index,
+            long[] checkpoints,
+            long[] handoffs)
+            throws Exception {
         long entityId = (long) index + 1;
         long revision = store.checkpoint(source, entityId, 0, PAYLOAD);
         for (int sample = -WARMUP; sample < SAMPLES; sample++) {
             long start = System.nanoTime();
             revision = store.checkpoint(source, entityId, revision, PAYLOAD);
             long checkpointTime = System.nanoTime() - start;
-            var request = new TransferRequest(UUID.randomUUID(), source, target.zoneId(), entityId,
-                    revision, PAYLOAD);
+            var request = new TransferRequest(
+                    UUID.randomUUID(), source, target.zoneId(), entityId, revision, PAYLOAD);
             long transferStart = System.nanoTime();
             var receipt = store.transfer(request);
             var arrival = store.arrivals(target, 0, 1).getFirst();
@@ -122,9 +130,16 @@ class PostgresPerformanceTest {
 
     private static void printResults(String operation, int clients, long[] samples) {
         Arrays.sort(samples);
-        System.out.printf(Locale.ROOT, "%s clients=%d samples=%d p50=%.3fms p95=%.3fms p99=%.3fms%n",
-                operation, clients, samples.length, percentile(samples, 0.50), percentile(samples, 0.95),
-                percentile(samples, 0.99));
+        System.out.printf(
+                Locale.ROOT,
+                "%s clients=%d samples=%d p50=%.3fms p95=%.3fms p99=%.3fms%n",
+                operation,
+                clients,
+                samples.length,
+                percentile(samples, 0.50),
+                percentile(samples, 0.95),
+                percentile(samples, 0.99)
+        );
     }
 
     private static double percentile(long[] samples, double quantile) {
