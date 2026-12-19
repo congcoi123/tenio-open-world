@@ -50,3 +50,7 @@ CREATE TABLE IF NOT EXISTS tenio_world_transfer (
   PRIMARY KEY (world_id, request_id),
   FOREIGN KEY (world_id) REFERENCES tenio_world(world_id)
 );
+
+ALTER TABLE tenio_world ADD COLUMN IF NOT EXISTS active_layout VARCHAR(128);
+
+ALTER TABLE tenio_world_zone ADD COLUMN IF NOT EXISTS released_at BIGINT;

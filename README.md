@@ -8,6 +8,19 @@ owns active simulation and replication. This module owns the durable state and r
 that game processes share. It has no production dependencies beyond Java 21 and uses an
 application-supplied JDBC `DataSource`.
 
+## Managed layouts
+
+Use the WorldStore constructor with an expected layout ID for managed worlds.
+Apply the bundled schema before startup and call verifyLayout with the initial
+layout ID. The schema includes active_layout on tenio_world and released_at on
+tenio_world_zone. Keep Java and SQL revisions together.
+
+Preview repartition with apply set to false. Drain active leases before committing
+a change. Destination selection must return a zone in the target layout for every
+live entity. Restart workers with the committed layout. Stale workers are fenced.
+Use applyApprovedRepartition when approval and receipt storage must share the
+world transaction. See WorldStoreTest for H2 examples.
+
 ## Module features
 
 | Area | Support | Application responsibility |

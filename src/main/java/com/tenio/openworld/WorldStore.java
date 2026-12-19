@@ -38,9 +38,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Transactional, JDBC-backed storage for one world. All mutations and fenced reads take the world
@@ -50,6 +54,9 @@ public final class WorldStore {
 
     private static final Duration MAX_LEASE = Duration.ofHours(1);
     private static final byte[] EMPTY_PAYLOAD = new byte[0];
+    private static final String RETIRED_WORKER = "tenio-layout-retired";
+    private static final int REPARTITION_PAGE_SIZE = 128;
+    private final String expectedLayout;
     private final DataSource dataSource;
     private final String worldId;
     private final int maxPayloadBytes;
@@ -63,10 +70,30 @@ public final class WorldStore {
      * @param maxPayloadBytes maximum checkpoint or transfer payload accepted by this instance
      */
     public WorldStore(DataSource dataSource, String worldId, int maxPayloadBytes) {
-        this(dataSource, worldId, maxPayloadBytes, WorldStore::readDatabaseMillis);
+        this(dataSource, worldId, maxPayloadBytes, WorldStore::readDatabaseMillis, null);
+    }
+
+    /**
+     * Connects to a managed world and fences operations from any other layout.
+     *
+     * @param dataSource application-owned connection provider
+     * @param worldId stable world namespace
+     * @param maxPayloadBytes maximum checkpoint or transfer payload accepted
+     * @param expectedLayout required active layout, or null for unmanaged worlds
+     */
+    public WorldStore(DataSource dataSource, String worldId, int maxPayloadBytes,
+            String expectedLayout) {
+        this(dataSource, worldId, maxPayloadBytes, WorldStore::readDatabaseMillis, expectedLayout);
     }
 
     WorldStore(DataSource dataSource, String worldId, int maxPayloadBytes, DatabaseClock clock) {
+        this(dataSource, worldId, maxPayloadBytes, clock, null);
+    }
+
+    private WorldStore(DataSource dataSource, String worldId, int maxPayloadBytes,
+            DatabaseClock clock, String expectedLayout) {
+        this.expectedLayout = expectedLayout == null
+                ? null : WorldIdentifiers.requireId(expectedLayout);
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.worldId = WorldIdentifiers.requireId(worldId);
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -205,6 +232,303 @@ public final class WorldStore {
         }
     }
 
+    /**
+     * Reads the committed administrative layout, if this namespace is managed.
+     *
+     * @return the active layout name
+     * @throws SQLException if lookup fails
+     */
+    public Optional<String> activeLayout() throws SQLException {
+        return withWorldLock(false, (connection, now) -> readLayout(connection));
+    }
+
+    /**
+     * Validates startup and optionally registers the default layout of a drained legacy world.
+     * Fenced operations continue to validate the layout under the world row lock.
+     *
+     * @param initialLayout layout eligible for first registration, or null
+     * @throws SQLException if validation or registration fails
+     * @throws WorldConflictException if the startup layout is incompatible with storage
+     */
+    public void verifyLayout(String initialLayout) throws SQLException {
+        withWorldLock(false, (connection, now) -> {
+            var installed = readLayout(connection);
+            if (installed.isEmpty()
+                    && expectedLayout != null && expectedLayout.equals(initialLayout)) {
+                requireDrained(liveZones(connection, now));
+                installLayout(connection, initialLayout);
+            } else {
+                requireLayout(installed);
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Plans or atomically applies a drained partition change. Committed payloads, revisions,
+     * pending arrivals, tombstones and transfer receipts are retained.
+     *
+     * @param source expected current layout and valid current partitions
+     * @param target requested layout and permitted target partitions
+     * @param initialLayout default layout of an unmanaged namespace
+     * @param destination maps a stored live entity to its new partition
+     * @param apply whether to commit the change
+     * @return the inspected layout, destination counts and commit status
+     * @throws SQLException if storage fails
+     * @throws WorldConflictException if ownership is active or inconsistent with the plan
+     */
+    public RepartitionResult repartition(PartitionLayout source, PartitionLayout target,
+            String initialLayout, Function<StoredEntity, String> destination, boolean apply)
+            throws SQLException {
+        return repartitionLocked(source, target, initialLayout, destination, apply, null);
+    }
+
+    /**
+     * Applies an operator-approved change with a guard and receipt under the world lock.
+     *
+     * @param source expected current layout and valid current partitions
+     * @param target requested destination layout and permitted target partitions
+     * @param initialLayout default layout of an unmanaged namespace
+     * @param destination maps a stored live entity to its new partition
+     * @param approval checks approval and records the result in the transaction
+     * @return a new or previously committed result
+     * @throws SQLException if storage fails
+     */
+    public RepartitionResult applyApprovedRepartition(PartitionLayout source,
+            PartitionLayout target,
+            String initialLayout, Function<StoredEntity, String> destination,
+            RepartitionApproval approval)
+            throws SQLException {
+        return repartitionLocked(source, target, initialLayout, destination, true,
+                Objects.requireNonNull(approval));
+    }
+
+    private RepartitionResult repartitionLocked(PartitionLayout source, PartitionLayout target,
+            String initialLayout, Function<StoredEntity, String> destination, boolean apply,
+            RepartitionApproval approval) throws SQLException {
+        WorldIdentifiers.requireId(initialLayout);
+        Objects.requireNonNull(destination, "destination");
+        if (source.id().equals(target.id()) && approval == null) {
+            throw new IllegalArgumentException("Expected distinct partition layouts");
+        }
+        return withWorldLock(false, (connection, now) -> {
+            String active = readLayout(connection).orElse(initialLayout);
+            if (approval != null) {
+                RepartitionResult prior = approval.inspect(connection, active, now);
+                if (prior != null) {
+                    return prior;
+                }
+            }
+            boolean unchanged = target.id().equals(active);
+            if (!unchanged && !source.id().equals(active)) {
+                throw new WorldConflictException("Cannot repartition from layout " + active);
+            }
+            boolean changing = apply && !unchanged;
+            int live = liveZones(connection, now);
+            if (changing || approval != null) {
+                requireDrained(live);
+            }
+            if (changing) {
+                prepareRetiredZones(connection, target);
+            }
+            var counts = new TreeMap<String, Long>();
+            target.zones().forEach(zone -> counts.put(zone, 0L));
+            long after = 0;
+            while (true) {
+                var page = repartitionPage(connection, after);
+                if (page.isEmpty()) {
+                    break;
+                }
+                for (var entity : page) {
+                    String next = destination.apply(entity);
+                    if (!(unchanged ? target : source).zones().contains(entity.zoneId())
+                            || !target.zones().contains(next)
+                            || (unchanged && !entity.zoneId().equals(next))) {
+                        throw new WorldConflictException(
+                                "Entity ownership is incompatible with the partition plan");
+                    }
+                    counts.merge(next, 1L, Long::sum);
+                    if (changing && !entity.zoneId().equals(next)) {
+                        changeOwner(connection, entity, next);
+                    }
+                    after = entity.entityId();
+                }
+            }
+            if (changing) {
+                installLayout(connection, target.id());
+            }
+            RepartitionResult result = new RepartitionResult(
+                    changing ? target.id() : active, target.id(), live, counts, changing);
+            if (approval != null) {
+                approval.record(connection, result, now);
+            }
+            return result;
+        });
+    }
+
+    /** Approval and receipt operations inside a repartition transaction. */
+    public interface RepartitionApproval {
+
+        /**
+         * Validates approval and source authority or returns a previously committed result.
+         *
+         * @param connection transaction holding the world row lock
+         * @param active current durable layout
+         * @param now database time in epoch milliseconds
+         * @return a prior receipt for this operation, or null to proceed
+         * @throws SQLException if validation cannot read storage
+         */
+        RepartitionResult inspect(Connection connection, String active, long now)
+                throws SQLException;
+
+        /**
+         * Stores the result before the same transaction commits.
+         *
+         * @param connection transaction holding the world row lock
+         * @param result prepared repartition result
+         * @param now database time in epoch milliseconds
+         * @throws SQLException if the result cannot be stored
+         */
+        void record(Connection connection, RepartitionResult result, long now)
+                throws SQLException;
+    }
+
+    private void changeOwner(Connection connection, StoredEntity entity, String target)
+            throws SQLException {
+        if (execute(connection,
+                """
+                        UPDATE tenio_world_entity SET zone_id = ?
+                        WHERE world_id = ? AND entity_id = ? AND zone_id = ?
+                          AND revision = ? AND deleted = FALSE
+                        """, target, worldId, entity.entityId(), entity.zoneId(),
+                entity.revision()) != 1) {
+            throw new WorldConflictException("Entity ownership changed during repartition");
+        }
+    }
+
+    private List<StoredEntity> repartitionPage(Connection connection, long after)
+            throws SQLException {
+        var page = new ArrayList<StoredEntity>();
+        try (var statement = prepare(connection,
+                """
+                        SELECT entity_id, zone_id, revision, payload FROM tenio_world_entity
+                        WHERE world_id = ? AND entity_id > ? AND deleted = FALSE
+                        ORDER BY entity_id LIMIT ?
+                        """, worldId, after, REPARTITION_PAGE_SIZE);
+                var rows = statement.executeQuery()) {
+            while (rows.next()) {
+                page.add(new StoredEntity(rows.getLong(1), rows.getString(2),
+                        rows.getLong(3), rows.getBytes(4)));
+            }
+        }
+        return page;
+    }
+
+    private int liveZones(Connection connection, long now) throws SQLException {
+        return select(connection,
+                """
+                        SELECT COUNT(*) FROM tenio_world_zone z JOIN tenio_world_worker w
+                          ON z.world_id = w.world_id AND z.worker_id = w.worker_id
+                        WHERE z.world_id = ? AND z.expires_at > ? AND w.expires_at > ?
+                        """, row -> row.getInt(1), worldId, now, now);
+    }
+
+    private static void requireDrained(int live) {
+        if (live != 0) {
+            throw new WorldConflictException(
+                    "Drain the world before repartitioning; active zone leases: " + live);
+        }
+    }
+
+    private void prepareRetiredZones(Connection connection, PartitionLayout target)
+            throws SQLException {
+        int registered = execute(connection,
+                """
+                        INSERT INTO tenio_world_worker (world_id, worker_id, capacity, expires_at)
+                        SELECT ?, ?, 1, 0 WHERE NOT EXISTS (
+                            SELECT 1 FROM tenio_world_worker WHERE world_id = ? AND worker_id = ?)
+                        """, worldId, RETIRED_WORKER, worldId, RETIRED_WORKER);
+        if (registered == 0) {
+            Long expires = select(connection,
+                    """
+                            SELECT expires_at FROM tenio_world_worker
+                            WHERE world_id = ? AND worker_id = ?
+                            """,
+                    row -> row.getLong(1), worldId, RETIRED_WORKER);
+            if (expires == null || expires != 0) {
+                throw new WorldConflictException("Reserved layout worker ID is already in use");
+            }
+        }
+        execute(connection,
+                """
+                UPDATE tenio_world_zone SET expires_at = 0, ready = FALSE, released_at = NULL
+                WHERE world_id = ?
+                """,
+                worldId);
+        for (String zone : target.zones()) {
+            execute(connection,
+                    """
+                            INSERT INTO tenio_world_zone
+                                (world_id, zone_id, worker_id, epoch, expires_at, ready)
+                            SELECT ?, ?, ?, 1, 0, FALSE WHERE NOT EXISTS (
+                                SELECT 1 FROM tenio_world_zone WHERE world_id = ? AND zone_id = ?)
+                            """, worldId, zone, RETIRED_WORKER, worldId, zone);
+        }
+    }
+
+    private Optional<String> readLayout(Connection connection) throws SQLException {
+        return select(connection, "SELECT active_layout FROM tenio_world WHERE world_id = ?",
+                row -> Optional.ofNullable(row.getString(1)), worldId);
+    }
+
+    private void installLayout(Connection connection, String layout) throws SQLException {
+        execute(connection, "UPDATE tenio_world SET active_layout = ? WHERE world_id = ?",
+                layout, worldId);
+    }
+
+    private void requireLayout(Optional<String> installed) {
+        if (!Objects.equals(expectedLayout, installed.orElse(null))) {
+            throw new WorldConflictException(
+                    "Configured layout does not match the stored world layout. Active layout: "
+                    + installed.orElse("unmanaged"));
+        }
+    }
+
+    /**
+     * A layout name and its complete partition directory.
+     *
+     * @param id stable layout identifier
+     * @param zones complete set of allowed partition IDs
+     */
+    public record PartitionLayout(String id, Set<String> zones) {
+        /** Validates the layout identifier and all partitions. */
+        public PartitionLayout {
+            WorldIdentifiers.requireId(id);
+            zones = Set.copyOf(zones);
+            if (zones.isEmpty()) {
+                throw new IllegalArgumentException("A layout must contain at least one partition");
+            }
+            zones.forEach(WorldIdentifiers::requireId);
+        }
+    }
+
+    /**
+     * Result of a locked layout inspection or transition.
+     *
+     * @param activeLayout active layout after the operation
+     * @param targetLayout requested destination layout
+     * @param liveZones observed live lease count before the operation
+     * @param owners resulting or planned live entity counts by destination partition
+     * @param applied whether this operation committed a layout change
+     */
+    public record RepartitionResult(String activeLayout, String targetLayout, int liveZones,
+            Map<String, Long> owners, boolean applied) {
+        /** Captures an immutable layout result. */
+        public RepartitionResult {
+            owners = Map.copyOf(owners);
+        }
+    }
+
     private void insertWorld(Connection connection) throws SQLException {
         try {
             execute(connection, "INSERT INTO tenio_world (world_id) VALUES (?)", worldId);
@@ -284,6 +608,27 @@ public final class WorldStore {
      * @throws SQLException if the operation fails
      */
     public Optional<ZoneLease> allocate(String zoneId, Duration duration) throws SQLException {
+        return allocateEligible(zoneId, null, duration);
+    }
+
+    /**
+     * Allocates an inactive zone only to the nominated live worker when it has capacity.
+     * An already live assignment is returned unchanged.
+     *
+     * @param zoneId stable zone identifier
+     * @param workerId required worker for a new assignment
+     * @param duration zone lease duration
+     * @return existing live or new assignment, or empty when no suitable worker is available
+     * @throws SQLException if storage fails
+     */
+    public Optional<ZoneLease> allocateForWorker(String zoneId, String workerId, Duration duration)
+            throws SQLException {
+        WorldIdentifiers.requireId(workerId);
+        return allocateEligible(zoneId, workerId, duration);
+    }
+
+    private Optional<ZoneLease> allocateEligible(String zoneId, String workerId,
+            Duration duration) throws SQLException {
         WorldIdentifiers.requireId(zoneId);
         long millis = leaseMillis(duration);
         return transact(
@@ -303,6 +648,7 @@ public final class WorldStore {
                                               AND z.worker_id = w.worker_id
                                               AND z.expires_at > ?
                                             WHERE w.world_id = ? AND w.expires_at > ?
+                                              AND w.worker_id = COALESCE(?, w.worker_id)
                                             GROUP BY w.worker_id, w.capacity, w.expires_at
                                             HAVING COUNT(z.zone_id) < w.capacity
                                             ORDER BY CAST(COUNT(z.zone_id) AS DOUBLE PRECISION)
@@ -312,7 +658,8 @@ public final class WorldStore {
                                     row -> new Worker(row.getString(1), row.getLong(2)),
                                     now,
                                     worldId,
-                                    now);
+                                    now,
+                                    workerId);
                     if (worker == null) {
                         return Optional.empty();
                     }
@@ -321,7 +668,11 @@ public final class WorldStore {
                     if (previous == null) {
                         execute(
                                 connection,
-                                "INSERT INTO tenio_world_zone VALUES (?, ?, ?, ?, ?, FALSE)",
+                                """
+                                INSERT INTO tenio_world_zone
+                                    (world_id, zone_id, worker_id, epoch, expires_at, ready)
+                                VALUES (?, ?, ?, ?, ?, FALSE)
+                                """,
                                 worldId,
                                 zoneId,
                                 worker.id(),
@@ -333,7 +684,7 @@ public final class WorldStore {
                                 """
                                         UPDATE tenio_world_zone
                                         SET worker_id = ?, epoch = ?,
-                                            expires_at = ?, ready = FALSE
+                                            expires_at = ?, ready = FALSE, released_at = NULL
                                         WHERE world_id = ? AND zone_id = ?
                                         """,
                                 worker.id(),
@@ -362,6 +713,42 @@ public final class WorldStore {
                     return live(lease, now) && ready(connection, zoneId)
                             ? Optional.of(lease)
                             : Optional.empty();
+                });
+    }
+
+    /**
+     * Lists live, ready zone IDs for a bounded world availability view.
+     *
+     * @param limit maximum zone IDs to return, between 1 and 1000
+     * @return immutable list sorted by zone ID
+     * @throws SQLException if lookup fails
+     */
+    public List<String> readyZones(int limit) throws SQLException {
+        if (limit < 1 || limit > 1000) {
+            throw new IllegalArgumentException("Invalid ready zone limit");
+        }
+        return transact(
+                (connection, now) -> {
+                    var zones = new ArrayList<String>();
+                    try (var statement =
+                                 prepare(
+                                         connection,
+                                         """
+                                                 SELECT z.zone_id FROM tenio_world_zone z
+                                                 JOIN tenio_world_worker w
+                                                   ON z.world_id = w.world_id
+                                                   AND z.worker_id = w.worker_id
+                                                 WHERE z.world_id = ? AND z.ready = TRUE
+                                                   AND z.expires_at > ? AND w.expires_at > ?
+                                                 ORDER BY z.zone_id LIMIT ?
+                                                 """,
+                                         worldId, now, now, limit);
+                         var rows = statement.executeQuery()) {
+                        while (rows.next()) {
+                            zones.add(rows.getString(1));
+                        }
+                    }
+                    return List.copyOf(zones);
                 });
     }
 
@@ -503,16 +890,29 @@ public final class WorldStore {
      * @throws WorldConflictException if the assignment is stale
      */
     public void release(ZoneLease lease) throws SQLException {
+        release(lease, true);
+    }
+
+    /**
+     * Releases a lease and optionally records an orderly drain for approved repartitioning.
+     *
+     * @param lease active assignment token
+     * @param drained whether final accepted work was flushed
+     * @throws SQLException if the operation fails
+     */
+    public void release(ZoneLease lease, boolean drained) throws SQLException {
         transact(
                 (connection, now) -> {
                     requireLease(connection, lease, now);
                     execute(
                             connection,
                             """
-                                    UPDATE tenio_world_zone SET expires_at = ?, ready = FALSE
+                                    UPDATE tenio_world_zone
+                                    SET expires_at = ?, ready = FALSE, released_at = ?
                                     WHERE world_id = ? AND zone_id = ?
                                     """,
                             now,
+                            drained ? now : null,
                             worldId,
                             lease.zoneId());
                     return null;
@@ -752,6 +1152,20 @@ public final class WorldStore {
      * @throws WorldConflictException if source ownership, revision or live routing changed
      */
     public TransferReceipt transfer(TransferRequest request) throws SQLException {
+        return transferIfReady(request).orElseThrow(
+                () -> new WorldConflictException("Destination has no active route"));
+    }
+
+    /**
+     * Attempts an idempotent transfer while requiring a live destination in the same transaction.
+     * A known prior commit takes precedence over current route readiness.
+     *
+     * @param request authorized handoff after source gameplay is quiesced
+     * @return durable receipt, or empty when no commit exists and the destination is unready
+     * @throws SQLException if the operation fails or the commit outcome is unknown
+     * @throws WorldConflictException if source ownership or revision changed
+     */
+    public Optional<TransferReceipt> transferIfReady(TransferRequest request) throws SQLException {
         Objects.requireNonNull(request, "request");
         var payload = checkedPayload(request.payload());
         String hash = fingerprint(payload);
@@ -774,12 +1188,12 @@ public final class WorldStore {
                                     worldId,
                                     requestId);
                     if (receipt != null) {
-                        return receipt;
+                        return Optional.of(receipt);
                     }
                     requireLease(connection, source, now);
                     if (!live(readLease(connection, request.targetZone()), now)
                             || !ready(connection, request.targetZone())) {
-                        throw new WorldConflictException("Destination has no active route");
+                        return Optional.empty();
                     }
                     long revision = Math.incrementExact(request.expectedRevision());
                     replaceEntity(
@@ -808,12 +1222,12 @@ public final class WorldStore {
                             request.expectedRevision(),
                             revision,
                             hash);
-                    return new TransferReceipt(
+                    return Optional.of(new TransferReceipt(
                             request.requestId(),
                             request.entityId(),
                             source.zoneId(),
                             request.targetZone(),
-                            revision);
+                            revision));
                 });
     }
 
@@ -960,6 +1374,10 @@ public final class WorldStore {
     }
 
     private <T> T transact(Transaction<T> operation) throws SQLException {
+        return withWorldLock(true, operation);
+    }
+
+    private <T> T withWorldLock(boolean verify, Transaction<T> operation) throws SQLException {
         try (var connection = dataSource.getConnection()) {
             connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
@@ -968,13 +1386,16 @@ public final class WorldStore {
                         select(
                                 connection,
                                 """
-                                        SELECT world_id FROM tenio_world
+                                        SELECT active_layout FROM tenio_world
                                         WHERE world_id = ? FOR UPDATE
                                         """,
-                                row -> row.getString(1),
+                                row -> Optional.ofNullable(row.getString(1)),
                                 worldId);
                 if (found == null) {
                     throw new SQLException("The world must be initialized before use");
+                }
+                if (verify) {
+                    requireLayout(found);
                 }
                 T result = operation.run(connection, clock.now(connection));
                 connection.commit();

@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -73,6 +74,59 @@ class WorldStoreTest {
         var lease = store.allocate(zone, LEASE).orElseThrow();
         store.setReady(lease, true);
         return lease;
+    }
+
+    @Test
+    void repartitionRequiresDrainAndFencesFormerLayout() throws SQLException {
+        var db = dataSource(memoryUrl());
+        var store = new WorldStore(db, "world", 64, "starter");
+        store.initialize();
+        store.verifyLayout("starter");
+        final var source = new WorldStore.PartitionLayout("starter", Set.of("town"));
+        final var target = new WorldStore.PartitionLayout("expanded", Set.of("east", "west"));
+        var lease = workerAndZone(store, "worker", "town", 2);
+        store.checkpoint(lease, 42, 0, FIRST);
+
+        var plan = store.repartition(source, target, "starter", entity -> "east", false);
+        assertFalse(plan.applied());
+        assertEquals(1, plan.liveZones());
+        assertEquals(1L, plan.owners().get("east"));
+        assertEquals(0L, plan.owners().get("west"));
+        assertThrows(WorldConflictException.class,
+                () -> store.repartition(source, target, "starter", entity -> "east", true));
+        store.release(lease, true);
+        assertTrue(store.repartition(source, target, "starter", entity -> "east", true).applied());
+        assertEquals("expanded", store.activeLayout().orElseThrow());
+        assertThrows(WorldConflictException.class, () -> store.verifyLayout("starter"));
+        assertThrows(WorldConflictException.class, () -> store.heartbeat("worker", 2, LEASE));
+
+        var next = new WorldStore(db, "world", 64, "expanded");
+        next.verifyLayout("starter");
+        assertFalse(next.repartition(source, target, "starter", entity -> "east", true).applied());
+        var east = workerAndZone(next, "worker", "east", 2);
+        var saved = next.load(east, 42).orElseThrow();
+        assertEquals(1, saved.revision());
+        assertArrayEquals(FIRST, saved.payload());
+    }
+
+    @Test
+    void invalidDestinationRollsBackEarlierOwnershipChanges() throws SQLException {
+        var db = dataSource(memoryUrl());
+        var store = new WorldStore(db, "world", 64, "starter");
+        store.initialize();
+        store.verifyLayout("starter");
+        final var source = new WorldStore.PartitionLayout("starter", Set.of("town"));
+        final var target = new WorldStore.PartitionLayout("expanded", Set.of("east"));
+        var lease = workerAndZone(store, "worker", "town", 1);
+        store.checkpoint(lease, 1, 0, FIRST);
+        store.checkpoint(lease, 2, 0, ARRIVAL);
+        store.release(lease, true);
+        assertThrows(WorldConflictException.class, () -> store.repartition(source, target,
+                "starter", entity -> entity.entityId() == 1 ? "east" : "unknown", true));
+        assertEquals("starter", store.activeLayout().orElseThrow());
+        var restored = workerAndZone(store, "worker", "town", 1);
+        assertArrayEquals(FIRST, store.load(restored, 1).orElseThrow().payload());
+        assertArrayEquals(ARRIVAL, store.load(restored, 2).orElseThrow().payload());
     }
 
     @Test

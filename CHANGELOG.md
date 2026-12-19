@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Unreleased
+
+- Added layout verification, drained repartitioning, approval callbacks and stale layout fencing.
+- Added active_layout and released_at to the schema and tests for rollback and ownership preservation.
+
 ## 0.1.0 2026-12-06 Feature release
 
 - Added durable snapshots, optimistic revisions, paginated restore, and entity tombstones.
